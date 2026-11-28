@@ -27,6 +27,11 @@
   .muted { color:var(--muted); }
   .ev-joined, .ev-new { color:var(--green); } .ev-left { color:var(--red); }
   .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size:.82rem; }
+  .rates { display:flex; gap:28px; flex-wrap:wrap; margin:6px 0 10px; }
+  .rate b { display:block; font-size:1.4rem; }
+  .rate span { color:var(--muted); font-size:.8rem; }
+  .rate .swatch { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:6px; }
+  #chart { width:100%; height:170px; display:block; }
 </style>
 </head>
 <body>
@@ -38,6 +43,17 @@
     <div class="stat"><b id="s-online">-</b><span>online now</span></div>
     <div class="stat"><b id="s-total">-</b><span>devices ever seen</span></div>
     <div class="stat"><b id="s-new">-</b><span>new in last 24h</span></div>
+  </div>
+
+  <div class="card">
+    <h2>Data transfer on this computer <span class="muted" style="font-weight:400">(last 10 min)</span></h2>
+    <div class="rates">
+      <div class="rate"><b id="r-down">-</b><span><i class="swatch" style="background:var(--blue)"></i>download now</span></div>
+      <div class="rate"><b id="r-up">-</b><span><i class="swatch" style="background:var(--green)"></i>upload now</span></div>
+      <div class="rate"><b id="t-down">-</b><span>downloaded since start</span></div>
+      <div class="rate"><b id="t-up">-</b><span>uploaded since start</span></div>
+    </div>
+    <canvas id="chart"></canvas>
   </div>
 
   <div class="card">
@@ -113,8 +129,76 @@ document.getElementById("devices").addEventListener("click", e => {
   if (el) rename(el.dataset.mac, el.dataset.name);
 });
 
+// ---------- data transfer chart ----------
+const UNITS = ["B", "KB", "MB", "GB", "TB"];
+function fmtBytes(b) {
+  let i = 0;
+  while (b >= 1024 && i < UNITS.length - 1) { b /= 1024; i++; }
+  return (i === 0 ? Math.round(b) : b.toFixed(b >= 100 ? 0 : 1)) + " " + UNITS[i];
+}
+const fmtRate = b => fmtBytes(b) + "/s";
+
+function drawChart(samples, windowSec) {
+  const cv = document.getElementById("chart");
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const ctx = cv.getContext("2d");
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const padL = 62, padR = 8, padT = 8, padB = 18;
+  const pw = w - padL - padR, ph = h - padT - padB;
+  const max = Math.max(1024, ...samples.map(s => Math.max(s.down, s.up))) * 1.15;
+  const now = Date.now() / 1000;
+  const x = ts => padL + ((ts - (now - windowSec)) / windowSec) * pw;
+  const y = v => padT + ph - (v / max) * ph;
+
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.fillStyle = "#8b98a5";
+  ctx.strokeStyle = "#263041";
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 3; i++) {            // horizontal grid lines with speed labels
+    const v = (max / 3) * i, yy = y(v);
+    ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(w - padR, yy); ctx.stroke();
+    ctx.textAlign = "right";
+    ctx.fillText(fmtRate(v), padL - 6, yy + 4);
+  }
+  ctx.textAlign = "left";  ctx.fillText("10 min ago", padL, h - 3);
+  ctx.textAlign = "right"; ctx.fillText("now", w - padR, h - 3);
+
+  const line = (key, color) => {
+    if (samples.length < 2) return;
+    ctx.beginPath();
+    samples.forEach((s, i) => i ? ctx.lineTo(x(s.ts), y(s[key])) : ctx.moveTo(x(s.ts), y(s[key])));
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
+  };
+  line("down", "#58a6ff");
+  line("up", "#3fb950");
+
+  if (samples.length < 2) {
+    ctx.fillStyle = "#8b98a5"; ctx.textAlign = "center";
+    ctx.fillText("Collecting data...", padL + pw / 2, padT + ph / 2);
+  }
+}
+
+async function refreshTraffic() {
+  try {
+    const t = await fetch("/api/traffic").then(r => r.json());
+    const last = t.samples[t.samples.length - 1] || {down: 0, up: 0};
+    document.getElementById("r-down").textContent = fmtRate(last.down);
+    document.getElementById("r-up").textContent = fmtRate(last.up);
+    document.getElementById("t-down").textContent = fmtBytes(t.total_down);
+    document.getElementById("t-up").textContent = fmtBytes(t.total_up);
+    drawChart(t.samples, t.window || 600);
+  } catch (e) { /* server restarting; try again next tick */ }
+}
+
 refresh();
 setInterval(refresh, 5000);
+refreshTraffic();
+setInterval(refreshTraffic, 2000);
+window.addEventListener("resize", refreshTraffic);
 </script>
 </body>
 </html>
