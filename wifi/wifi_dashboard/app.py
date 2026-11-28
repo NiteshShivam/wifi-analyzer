@@ -1,18 +1,33 @@
 """Web layer + entry point. Run with:  python app.py"""
-from flask import Flask, jsonify, request
+import os
+
+from flask import Flask, jsonify, request, send_from_directory
 
 from database import Database
 from monitor import DeviceMonitor
 from network import NetworkScanner
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
 
 def create_app(db, monitor):
     """Build the Flask app. The database and monitor are passed in, not hard-coded."""
-    app = Flask(__name__, static_folder="static")
+    app = Flask(__name__)
 
     @app.route("/")
     def index():
-        return app.send_static_file("index.html")
+        # Look in static/ first, then next to app.py, so a misplaced file still works.
+        for folder in (os.path.join(BASE_DIR, "static"), BASE_DIR):
+            if os.path.isfile(os.path.join(folder, "index.html")):
+                return send_from_directory(folder, "index.html")
+        message = (
+            "index.html was not found.\n\n"
+            f"app.py is in:  {BASE_DIR}\n"
+            f"Looked in:     {os.path.join(BASE_DIR, 'static')}\n"
+            f"and in:        {BASE_DIR}\n\n"
+            f"Files next to app.py: {sorted(os.listdir(BASE_DIR))}\n"
+        )
+        return message, 404, {"Content-Type": "text/plain; charset=utf-8"}
 
     @app.route("/api/devices")
     def api_devices():
