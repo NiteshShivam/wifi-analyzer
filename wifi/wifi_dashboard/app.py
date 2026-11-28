@@ -6,12 +6,13 @@ from flask import Flask, jsonify, request, send_from_directory
 from database import Database
 from monitor import DeviceMonitor
 from network import NetworkScanner
+from traffic import TrafficMonitor
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
-def create_app(db, monitor):
-    """Build the Flask app. The database and monitor are passed in, not hard-coded."""
+def create_app(db, monitor, traffic=None):
+    """Build the Flask app. The database, monitor and traffic are passed in, not hard-coded."""
     app = Flask(__name__)
 
     @app.route("/")
@@ -43,6 +44,12 @@ def create_app(db, monitor):
         db.rename(mac, name)
         return jsonify({"ok": True})
 
+    @app.route("/api/traffic")
+    def api_traffic():
+        if traffic is None:
+            return jsonify({"samples": [], "window": 0, "total_down": 0, "total_up": 0})
+        return jsonify(traffic.snapshot())
+
     @app.route("/api/scan", methods=["POST"])
     def api_scan():
         return jsonify({"devices_found": monitor.scan_once()})
@@ -57,10 +64,13 @@ def main():
     # Example of extending without touching any other file:
     monitor.on_event(lambda e: print(f"[event] {e.label}: {e.kind}"))
 
+    traffic = TrafficMonitor(interval=2)
+
     monitor.start()
+    traffic.start()
     print("Dashboard running at http://localhost:5000  (Ctrl+C to stop)")
     # host 0.0.0.0 lets your phone open it too: http://<this-computer-ip>:5000
-    create_app(db, monitor).run(host="0.0.0.0", port=5000, debug=False)
+    create_app(db, monitor, traffic).run(host="0.0.0.0", port=5000, debug=False)
 
 
 if __name__ == "__main__":
