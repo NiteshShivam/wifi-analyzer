@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wifi Dashboard</title>
+<style>
+  :root { --bg:#0f1419; --card:#1a212b; --text:#e6edf3; --muted:#8b98a5; --green:#3fb950; --red:#f85149; --blue:#58a6ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px 16px; background:var(--bg); color:var(--text);
+         font-family: system-ui, -apple-system, Segoe UI, sans-serif; }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  h1 { margin:0 0 4px; font-size:1.5rem; }
+  .sub { color:var(--muted); margin-bottom:20px; font-size:.9rem; }
+  .stats { display:flex; gap:12px; margin-bottom:20px; flex-wrap:wrap; }
+  .stat { background:var(--card); border-radius:10px; padding:14px 18px; min-width:120px; }
+  .stat b { display:block; font-size:1.6rem; }
+  .stat span { color:var(--muted); font-size:.8rem; }
+  .card { background:var(--card); border-radius:10px; padding:8px 16px 16px; margin-bottom:20px; overflow-x:auto; }
+  h2 { font-size:1rem; margin:14px 0 8px; }
+  table { width:100%; border-collapse:collapse; font-size:.9rem; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid #263041; white-space:nowrap; }
+  th { color:var(--muted); font-weight:500; font-size:.78rem; text-transform:uppercase; letter-spacing:.04em; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; }
+  .on { background:var(--green); } .off { background:var(--red); }
+  .name { color:var(--blue); cursor:pointer; border-bottom:1px dashed var(--blue); }
+  .muted { color:var(--muted); }
+  .ev-joined, .ev-new { color:var(--green); } .ev-left { color:var(--red); }
+  .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size:.82rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Wifi Dashboard</h1>
+  <div class="sub">Updates automatically &middot; click a device name to rename it</div>
+
+  <div class="stats">
+    <div class="stat"><b id="s-online">-</b><span>online now</span></div>
+    <div class="stat"><b id="s-total">-</b><span>devices ever seen</span></div>
+    <div class="stat"><b id="s-new">-</b><span>new in last 24h</span></div>
+  </div>
+
+  <div class="card">
+    <h2>Devices</h2>
+    <table>
+      <thead><tr><th>Status</th><th>Name</th><th>IP</th><th>MAC</th><th>Host</th><th>First seen</th><th>Last seen</th></tr></thead>
+      <tbody id="devices"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Recent activity</h2>
+    <table>
+      <thead><tr><th>Time</th><th>Device</th><th>Event</th></tr></thead>
+      <tbody id="events"></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = ts => ts ? new Date(ts * 1000).toLocaleString() : "-";
+const label = d => d.name || d.hostname || d.mac;
+
+function ago(ts) {
+  const s = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.floor(s / 60) + " min ago";
+  if (s < 86400) return Math.floor(s / 3600) + " h ago";
+  return Math.floor(s / 86400) + " d ago";
+}
+
+async function rename(mac, current) {
+  const name = prompt("Name for this device:", current || "");
+  if (name === null) return;
+  await fetch("/api/devices/" + encodeURIComponent(mac) + "/name", {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name})
+  });
+  refresh();
+}
+
+async function refresh() {
+  const [devices, events] = await Promise.all([
+    fetch("/api/devices").then(r => r.json()),
+    fetch("/api/events").then(r => r.json()),
+  ]);
+
+  document.getElementById("s-online").textContent = devices.filter(d => d.online).length;
+  document.getElementById("s-total").textContent = devices.length;
+  document.getElementById("s-new").textContent = devices.filter(d => Date.now()/1000 - d.first_seen < 86400).length;
+
+  document.getElementById("devices").innerHTML = devices.map(d => `
+    <tr>
+      <td><span class="dot ${d.online ? "on" : "off"}"></span>${d.online ? "Online" : "Offline"}</td>
+      <td><span class="name" data-mac="${esc(d.mac)}" data-name="${esc(d.name)}">${esc(d.name || "Unnamed - click to name")}</span></td>
+      <td class="mono">${esc(d.ip)}</td>
+      <td class="mono muted">${esc(d.mac)}</td>
+      <td class="muted">${esc(d.hostname || "-")}</td>
+      <td class="muted">${fmt(d.first_seen)}</td>
+      <td class="muted">${d.online ? "now" : ago(d.last_seen)}</td>
+    </tr>`).join("") || '<tr><td colspan="7" class="muted">Waiting for the first scan...</td></tr>';
+
+  document.getElementById("events").innerHTML = events.map(e => `
+    <tr>
+      <td class="muted">${fmt(e.ts)}</td>
+      <td>${esc(e.label)}</td>
+      <td class="ev-${esc(e.event)}">${esc(e.event)}</td>
+    </tr>`).join("") || '<tr><td colspan="3" class="muted">No activity yet</td></tr>';
+}
+
+document.getElementById("devices").addEventListener("click", e => {
+  const el = e.target.closest(".name");
+  if (el) rename(el.dataset.mac, el.dataset.name);
+});
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>
